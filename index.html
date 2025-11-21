@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ping Pong Pro — Player vs AI</title>
+  <style>
+    body {
+      margin:0; background:linear-gradient(160deg,#0a0f1f,#121a2f);
+      color:#eaeef7; font-family:Inter,Arial,sans-serif;
+    }
+    .controls {
+      display:flex; gap:20px; align-items:center; padding:12px;
+      background:rgba(17,24,39,0.65); border-bottom:1px solid rgba(255,255,255,0.12);
+      backdrop-filter:blur(8px);
+    }
+    label { font-size:14px; }
+    input[type="text"],input[type="range"] {
+      padding:6px; border-radius:6px; border:1px solid rgba(255,255,255,0.12);
+      background:rgba(255,255,255,0.06); color:#eaeef7;
+    }
+    .btn {
+      background:#29b6f6; color:#fff; border:none; border-radius:6px;
+      padding:8px 12px; font-weight:600; cursor:pointer;
+    }
+    .btn.secondary { background:#374151; }
+    .btn.danger { background:#d32f2f; }
+    canvas {
+      display:block; margin:20px auto; background:#000;
+      border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.35);
+    }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <label>Player: <input type="text" id="playerName" placeholder="Your name"></label>
+    <label>Difficulty <input type="range" id="difficulty" min="1" max="10" value="5"></label>
+    <label>Speed <input type="range" id="gameSpeed" min="0.5" max="2" step="0.1" value="1"></label>
+    <button class="btn" id="startBtn">Start</button>
+    <button class="btn secondary" id="pauseBtn">Pause</button>
+    <button class="btn secondary" id="resetBtn">End & Save</button>
+    <span>World record: <span id="worldRecord">0</span></span>
+  </div>
+  <canvas id="gameCanvas" width="900" height="500"></canvas>
+
+  <script>
+    const canvas=document.getElementById("gameCanvas"),ctx=canvas.getContext("2d");
+    const playerNameEl=document.getElementById("playerName"),difficultyEl=document.getElementById("difficulty"),gameSpeedEl=document.getElementById("gameSpeed");
+    const startBtn=document.getElementById("startBtn"),pauseBtn=document.getElementById("pauseBtn"),resetBtn=document.getElementById("resetBtn");
+    const worldRecordEl=document.getElementById("worldRecord");
+
+    let running=false,speedScale=parseFloat(gameSpeedEl.value);
+    const paddleW=12,paddleH=100,ballSize=12;
+    let playerY=canvas.height/2-paddleH/2,aiY=canvas.height/2-paddleH/2;
+    let ballX=canvas.width/2,ballY=canvas.height/2,ballVX=0,ballVY=0;
+    let playerScore=0,aiScore=0,startTime=null;
+    let aiMaxSpeed=6,aiError=10,aiLag=0;
+
+    function applyDifficulty(d){aiMaxSpeed=3+d*0.8;aiError=Math.max(4,24-d*2);aiLag=Math.max(0,8-d);}
+    applyDifficulty(parseInt(difficultyEl.value));
+    difficultyEl.oninput=()=>applyDifficulty(parseInt(difficultyEl.value));
+    gameSpeedEl.oninput=()=>speedScale=parseFloat(gameSpeedEl.value);
+
+    function resetBall(stationary=true){
+      ballX=canvas.width/2;ballY=canvas.height/2;
+      if(stationary){ballVX=0;ballVY=0;}
+      else{
+        ballVX=3*speedScale*(Math.random()>0.5?1:-1);
+        ballVY=(1+Math.random()*2)*speedScale*(Math.random()>0.5?1:-1);
+      }
+    }
+
+    function startGame(){
+      if(!playerNameEl.value.trim()){alert("Enter a name");return;}
+      running=true;if(ballVX===0&&ballVY===0)resetBall(false);
+      if(!startTime)startTime=performance.now();
+    }
+    function pauseGame(){running=false;}
+    function endMatch(){
+      running=false;
+      const duration=startTime?performance.now()-startTime:0;
+      const recs=JSON.parse(localStorage.getItem("pongRecords")||"[]");
+      recs.push({name:playerNameEl.value,score:playerScore,ai:difficultyEl.value,speed:speedScale,date:new Date().toISOString(),duration});
+      localStorage.setItem("pongRecords",JSON.stringify(recs));
+      updateWorldRecord();
+      playerScore=0;aiScore=0;startTime=null;resetBall(true);
+    }
+
+    startBtn.onclick=startGame;pauseBtn.onclick=pauseGame;resetBtn.onclick=endMatch;
+
+    function updateWorldRecord(){
+      const recs=JSON.parse(localStorage.getItem("pongRecords")||"[]");
+      const max=recs.reduce((m,r)=>Math.max(m,r.score),0);
+      worldRecordEl.textContent=max;
+    }
+    updateWorldRecord();
+
+    const keys=new Map();
+    window.addEventListener("keydown",e=>{
+      keys.set(e.code,true);
+      if(e.code==="Enter")startGame();
+    });
+    window.addEventListener("keyup",e=>keys.set(e.code,false));
+    canvas.addEventListener("mousemove",e=>{
+      const rect=canvas.getBoundingClientRect();
+      playerY=e.clientY-rect.top-paddleH/2;
+    });
+
+    let lagCounter=0;
+    function update(){
+      if(keys.get("KeyW")||keys.get("ArrowUp"))playerY-=7*speedScale;
+      if(keys.get("KeyS")||keys.get("ArrowDown"))playerY+=7*speedScale;
+      playerY=Math.max(0,Math.min(canvas.height-paddleH,playerY));
+
+      if(!running)return;
+
+      ballX+=ballVX;ballY+=ballVY;
+      if(ballY<0||ballY>canvas.height-ballSize)ballVY=-ballVY;
+
+      if(ballX<paddleW&&ballY+ballSize>playerY&&ballY<playerY+paddleH){
+        ballVX=Math.abs(ballVX);ballVY+=(ballY-(playerY+paddleH/2))*0.25;
+      }
+      if(ballX>canvas.width-paddleW-ballSize&&ballY+ballSize>aiY&&ballY<aiY+paddleH){
+        ballVX=-Math.abs(ballVX);ballVY+=(ballY-(aiY+paddleH/2))*0.25;
+      }
+
+      if(ballX<0){aiScore++;resetBall(true);running=false;}
+      if(ballX>canvas.width){playerScore++;resetBall(true);running=false;}
+
+      if(lagCounter++>aiLag){
+        lagCounter=0;
+        const aiCenter=aiY+paddleH/2;
+        if(aiCenter<ballY-aiError)aiY+=aiMaxSpeed*speedScale;
+        else if(aiCenter>ballY+aiError)aiY-=aiMaxSpeed*speedScale;
+        aiY=Math.max(0,Math.min(canvas.height-paddleH,aiY));
+      }
+    }
+
+    function draw(){
+      ctx.fillStyle="#000";ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle="#555";for(let i=0;i<canvas.height;i+=20)ctx.fillRect(canvas.width/2-1,i,2,10);
+      ctx.fillStyle="#0f0";ctx.fillRect(0,playerY,paddleW,paddleH);
+      ctx.fillStyle="#f00";ctx.fillRect(canvas.width-paddleW,aiY,paddleW,paddleH);
+      ctx.fillStyle="#fff";ctx.fillRect(ballX,ballY,ballSize,ballSize);
+      ctx.fillStyle="#eee";ctx.font="16px Arial";
+      ctx.fillText("Player: "+playerScore,canvas.width/4,20);
+      ctx.fillText("AI: "+aiScore,3*canvas.width/4,20);
+    }
+
+    function loop(){update();draw();requestAnimationFrame(loop);}
+    resetBall(true);loop();
+  </script>
+</body>
+</html>
+  
